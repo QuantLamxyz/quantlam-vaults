@@ -1,151 +1,76 @@
-![Static Badge](https://img.shields.io/badge/status-deprecated-red)
+# Solana Winternitz Vault
 
+The **Solana Winternitz Vault** is a **quantum-resistant lamports vault** that leverages **Winternitz One-Time Signatures** (WOTS) for security. The vault implements a truncated Keccak256 hash, offering **224-bits of preimage resistance**, which remains robust against quantum threats, including Grover's algorithm.
 
-liboqs-dotnet
-=============
+## Features
 
-## <span style="color: red;">DEPRECATION NOTICE</span>
+- **Quantum-Resistance**: Implements WOTS for cryptographic resilience against quantum computing attacks.
+- **Efficient Hashing**: Uses a 224-bit truncated Keccak256 hash to conform to Solana's compute/instruction limits.
 
-<b><span style="color: red;">The Open Quantum Safe project has discontinued development of our liboqs-dotnet language wrapper.  This repository is being archived as read-only.  Use of this code is not recommended, as it may rely on obsolete algorithms or implementations or may have security vulnerabilities or other bugs. If you are interested in reviving and maintaining this project, please reach out via the [OQS discussion board on Github](https://github.com/orgs/open-quantum-safe/discussions).</span></b>
+## Instructions Overview
 
----
+The program provides three main instructions:
 
-**liboqs-dotnet** is a .NET wrapper in C# for liboqs, providing quantum-resistant cryptographic algorithms.
+1. **Open Vault**
+2. **Split Vault**
+3. **Close Vault**
 
-Overview
---------
+### 1. Open Vault
 
-The **Open Quantum Safe (OQS) project** has the goal of developing and prototyping quantum-resistant cryptography.
+Initialize a new vault by:
 
-**liboqs** is an open source C library for quantum-resistant cryptographic algorithms.  See more about liboqs at [https://github.com/open-quantum-safe/liboqs/](https://github.com/open-quantum-safe/liboqs/), including a list of supported algorithms.
+- Generating a new **Winternitz keypair**.
+- Computing the Keccak256 merkle root of the public key.
+- Using the merkle root as the seed of a **Program-Derived Address (PDA)**.
 
-**liboqs-dotnet** is an open source .NET wrapper in C# for the liboqs C library for quantum-resistant cryptographic algorithms.  liboqs-dotnet provides:
+#### Notes:
+- **Hash Truncation**: Due to Solana's instruction data limits, hashes are truncated to 224 bits, however the merkle root of the public key used in PDA generation utilises the full 256-bits as there are no significant data limitations when opening a vault from an account hash.
 
-- a common API for post-quantum key encapsulation mechanisms and digital signature schemes
-- a collection of open source implementations of post-quantum cryptography algorithms
+### 2. Split Vault
 
-The OQS project also provides prototype integrations into application-level protocols to enable testing of quantum-resistant cryptography.
+This instruction allows splitting the balance of a vault across two accounts:
 
-More information on OQS can be found on our website: [https://openquantumsafe.org/](https://openquantumsafe.org/).
+- A **split account** receives a specified amount of lamports.
+- A **refund account** receives the remainder of the lamports.
 
-liboqs-dotnet
--------------
+This enables you to split the funds from a vault into two accounts. The primary purpose of this is to enable you to open two new vaults and transfer the contents of an existing vault into them with an unbroken chain of quantum-resistant cryptography.
 
-This solution implements a .NET wrapper in C# for the C OQS library. It contains the following projects:
+#### Steps:
+1. The user generates a Winternitz signature over a message containing the `amount` of lamports to transfer, along with the public key of the `split` account and the `refund` account.
+2. The signature is used to verify ownership of the `vault` and prevent malleability in the case of a transaction replay attack.
+3. The Winternitz public key is recovered from the signature, hashed and efficiently validated against the PDA seeds.
+4. The lamports `amount` is distributed to the `split` account.
+5. The remaining balance, if any, is refunded to the `refund` account and the `vault` is closed.
 
-- **dotnetOQS**: A C# class library, wrapping the `main` branch of the OQS library.
-- **dotnetOQSUnitTest**: Unit tests for the dotnetOQS project.
-- **dotnetOQSSample**: A sample program illustrating the usage of the dotnetOQS library.
-- **scripts**: Various scripts to build the wrapper on different platforms.
+### 3. Close Vault
 
-Limitations and security
-------------------------
+This instruction closes a vault and transfers all remaining lamports to a specified account.
 
-liboqs and liboqs-dotnet are designed for prototyping and evaluating quantum-resistant cryptography.  Security of proposed quantum-resistant algorithms may rapidly change as research advances, and may ultimately be completely insecure against either classical or quantum computers.
+#### Steps:
+1. The user generates a Winternitz signature over a message containing the public key of the `refund` account.
+2. The signature is used to verify ownership of the `vault` and prevent malleability in the case of a transaction replay attack.
+3. The PDA and signature are validated.
+4. The vault is closed, and its balance is refunded to the designated account.
 
-We believe that the NIST Post-Quantum Cryptography standardization project is currently the best avenue to identifying potentially quantum-resistant algorithms.  liboqs does not intend to "pick winners", and we strongly recommend that applications and protocols rely on the outcomes of the NIST standardization project when deploying post-quantum cryptography.
+## Testing
 
-We acknowledge that some parties may want to begin deploying post-quantum cryptography prior to the conclusion of the NIST standardization project.  We strongly recommend that any attempts to do make use of so-called **hybrid cryptography**, in which post-quantum public-key algorithms are used alongside traditional public key algorithms (like RSA or elliptic curves) so that the solution is at least no less secure than existing traditional cryptography.
+The program includes a comprehensive suite of tests to validate functionality:
 
-liboqs-dotnet is provided "as is", without warranty of any kind.  See [LICENSE.txt](https://github.com/open-quantum-safe/liboqs-dotnet/blob/master/LICENSE.txt) for the full disclaimer.
+1. **Open Vault**: Ensures the vault is created correctly with the appropriate PDA and initial lamport balance.
+2. **Split Vault**: Verifies that funds are correctly split and authenticity is preserved.
+3. **Close Vault**: Confirms that the vault closes securely and refunds the remaining balance.
 
-Building
---------
+## Security Considerations
 
-Builds are tested using the Appveyor continuous integration system Visual Studio 2022.  Builds have been tested manually on Windows 11 with Visual Studio 2022, Linux (Ubuntu 18.04 LTS) and macOS Mojave.
+- **Quantum Security**: The scheme ensures at least \(112\)-bit quantum security for collision resistance and \(224\)-bit for preimage resistance for hashes, along with 128-bit collision resistance and 256-bit preimage resistance for the public key merkle root. While the original Winternitz scheme uses untruncated Sha256 hashes, as Keccak is significantly more resistant to length-extension attacks, in a truncated scenario, it is by far the superior choice.
+- **Reuse**: Winternitz signatures are for single-use only. Each time you sign a message, you reveal ~50% of your private key, lowering your own security guarantees. That is why we close and open new vaults with each spend. Please be careful if you are modifying this contract to retain this property.
+- **Limitations**: This program is carefully optimized to operate within Solana's compute unit and instruction size constraints.
+- **Update Authority**: While PDAs themselves should be quantum resistant, if the update authority of a program deploying this contract is a keypair, your funds are still at risk. Luckily, it's also possible to use Winternitz signatures to protect a program's update authority ;)
 
-### Prerequisites
+## Disclaimer
 
-To build the .NET OQS wrapper you need a .NET development environment; see the Getting Started section on the [.NET Core](https://dotnet.github.io/) GitHub page for more information.
+Use this program at your own risk. I am a pretty good dev larping as a cryptographer. I'm pretty sure this is going to outperform your regular Ed25519 keypair in the case that a nation state decides to attack your wallet. 
 
-The wrapper targets a minimum of version 2.1 of the .NET standard which supports a wide range of framework listed [here](https://docs.microsoft.com/en-us/dotnet/standard/net-standard#net-implementation-support).
+## Contributing
 
-Installing .Net Core 6.0 above is recommended for the installation steps below which can be obtained [here](https://dotnet.microsoft.com/download/dotnet-core/). (Higher SDK version supports building lower SDK version, though runtime have to be installed separately if you compile it as a framework dependent application.)
-
-To build `liboqs-dotnet` on archnitecture `<arch>` (where `<arch>` is one of the architecture supported by OQS and the dotnet wrapper, for example `x64`, `arm`, etc.), first download or clone this dotnet wrapper into a `liboqs-dotnet` folder, e.g.,
-
-       git clone -b master https://github.com/open-quantum-safe/liboqs-dotnet.git
-
-### Build the OQS dependency
-
-1. Follow the instructions in [liboqs REAMDE.md](https://github.com/open-quantum-safe/liboqs#quickstart) to obtain (in a `liboqs` folder) and build an OQS shared library (on Linux/Mac) or DLL (on Windows) for `<arch>`.
-
-2. Copy the OQS library to the target liboqs-dotnet directory:
-
-       :: For linux
-       mkdir liboqs-dotnet/<arch> && cp liboqs/build/lib/liboqs.so liboqs-dotnet/<arch>/
-       
-       :: For macOS
-       mkdir liboqs-dotnet/<arch> && cp liboqs/build/lib/liboqs.dylib liboqs-dotnet/<arch>/
-
-       :: For Windows
-       mkdir liboqs-dotnet\<arch> && copy liboqs\VisualStudio\<arch>\ReleaseDLL\oqs.dll liboqs-dotnet\<arch>\
-
-### Building .Net OQS wrapper (optional)
-
-The dotnetOQS wrapper can be built for a specific `<conf>` (`Debug` or `Release`) and target .NET Standard `<vNET>` (e.g., `2.1`) using the command line or Visual Studio (on Windows):
-
-    :: For Windows
-    dotnet build dotnetOQS\dotnetOQS.csproj /p:Platform=AnyCPU -f netstandard<vNET> -c <conf> -o bin\<configuration>\dotnetOQS-netstandard<vNET>
-
-    :: For Linux / macOS
-    dotnet build dotnetOQS/dotnetOQS.csproj /p:Platform=AnyCPU -f netstandard<vNET> -c <conf> -o bin/<configuration>/dotnetOQS-netstandard<vNET>
-
-The resulting wrapper that can be used as a reference in any .NET projects.
-
-You are not required to build the wrapper in order to build the sample application below.
-
-### Building .Net OQS sample application
-    
-The dotnetOQS sample application can be build using the command line on <OS> (`win` for Windows, `linux` for Linux, `osx` for macOS) or Visual Studio (on Windows):
-
-    :: For Windows
-    dotnet publish dotnetOQSSample\dotnetOQSSample.csproj /p:Platform=<arch> /p:TargetFramework=netcoreapp<vNET> -c <conf> -f netcoreapp<vNET> -o bin\<conf>\dotnetOQSSample-netcoreapp<vNET>-<OS>-<arch> -r <OS>-<arch> --self-contained
-    copy <arch>\oqs.dll bin\<conf>\dotnetOQSSample-netcoreapp<vNET>-<OS>-<arch>
-    
-    :: For Linux / macOS
-    dotnet publish dotnetOQSSample/dotnetOQSSample.csproj /p:Platform=<arch> /p:TargetFramework=netcoreapp<vNET> -c <conf> -f netcoreapp<vNET> -o bin/<conf>/dotnetOQSSample-netcoreapp<vNET>-<OS>-<arch> -r <OS>-<arch> --self-contained
-    cp <arch>/liboqs.* bin/<conf>/dotnetOQSSample-netcoreapp<vNET>-<OS>-<arch>
-
-You can cross compile for different operating system using the [dotnet publish cli command](https://docs.microsoft.com/en-us/dotnet/core/tools/dotnet-publish?tabs=netcore21).
-
-See the `scripts` folder for more compilation samples.
-
-### Running the sample and test programs
-
-The sample program can be ran using the command line or Visual Studio (on Windows):
-
-     :: For Windows (netcoreapp2.1 and above)
-    .\bin\<conf>\dotnetOQSSample-netcoreapp<vNET>-<OS>-<arch>\dotnetOQSSample.exe
-    
-     :: For Linux / macOS (netcoreapp2.1 and above)
-    ./bin/<conf>/dotnetOQSSample-netcoreapp<vNET>-<OS>-<arch>/dotnetOQSSample
-
-The unit tests can be run using Visual Studio's "Test" menu. It is currently not possible to use `dotnet test` on Linux to execute the test case.
-
-Troubleshooting
----------------
-
-If you are experiencing issues building liboqs or the .NET wrapper on the command line, opening the solutions with Visual Studio might help revolve issues.
-
-License
--------
-
-liboqs-dotnet is licensed under the MIT License; see [LICENSE.txt](https://github.com/open-quantum-safe/liboqs-dotnet/blob/master/LICENSE.txt) for details.
-
-Team
-----
-
-The Open Quantum Safe project is led by [Douglas Stebila](https://www.douglas.stebila.ca/research/) and [Michele Mosca](http://faculty.iqc.uwaterloo.ca/mmosca/) at the University of Waterloo.
-
-Contributors to the liboqs-dotnet wrapper include:
- - Christian Paquin (Microsoft Research)
- - Yong Jian Ming
-
-### Support
-
-Financial support for the development of Open Quantum Safe has been provided by Amazon Web Services and the Canadian Centre for Cyber Security.
-
-We'd like to make a special acknowledgement to the companies who have dedicated programmer time to contribute source code to OQS, including Amazon Web Services, evolutionQ, and Microsoft Research.
-
-Research projects which developed specific components of OQS have been supported by various research grants, including funding from the Natural Sciences and Engineering Research Council of Canada (NSERC); see the source papers for funding acknowledgments.
+Contributions are welcome! Please open issues or submit pull requests to improve functionality or documentation.
